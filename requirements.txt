@@ -1,0 +1,7 @@
+mcp>=1.10,<2
+python-dotenv
+faker
+langgraph
+# Optional, for plain-English explanations (set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env):
+# anthropic
+# openai

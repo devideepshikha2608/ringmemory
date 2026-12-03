@@ -1,0 +1,89 @@
+{
+  "run_id": "20261203-112355",
+  "engine": "live",
+  "cold": {
+    "week1": {
+      "applications": 498,
+      "ring_applications": 18,
+      "ring_stopped": 0,
+      "ring_dollars_funded": 174712,
+      "legit_sent_to_fraud_review": 0
+    },
+    "week2": {
+      "applications": 495,
+      "ring_applications": 15,
+      "ring_stopped": 0,
+      "ring_dollars_funded": 146332,
+      "legit_sent_to_fraud_review": 0
+    },
+    "llm_tokens": 0
+  },
+  "warm": {
+    "week1": {
+      "applications": 498,
+      "ring_applications": 18,
+      "ring_stopped": 0,
+      "ring_dollars_funded": 174712,
+      "legit_sent_to_fraud_review": 0
+    },
+    "analyst": {
+      "ring_id": "RING-001",
+      "identifiers": [
+        [
+          "address",
+          "77 tonawanda st"
+        ],
+        [
+          "device",
+          "dev-5b7b9f74d9"
+        ],
+        [
+          "device",
+          "dev-dfe36dcca0"
+        ],
+        [
+          "employer",
+          "northgate logistics solutions llc"
+        ],
+        [
+          "phone",
+          "7162061209"
+        ],
+        [
+          "phone",
+          "7162180832"
+        ]
+      ],
+      "apps": [
+        "APP-1481",
+        "APP-1482",
+        "APP-1483",
+        "APP-1484",
+        "APP-1485",
+        "APP-1486",
+        "APP-1487",
+        "APP-1488",
+        "APP-1489",
+        "APP-1490",
+        "APP-1491",
+        "APP-1492",
+        "APP-1493",
+        "APP-1494",
+        "APP-1495",
+        "APP-1496",
+        "APP-1497",
+        "APP-1498"
+      ],
+      "lost": 174712
+    },
+    "week2": {
+      "applications": 495,
+      "ring_applications": 15,
+      "ring_stopped": 12,
+      "ring_dollars_funded": 29420,
+      "legit_sent_to_fraud_review": 0
+    },
+    "llm_tokens": 0,
+    "meko_calls": 40
+  }
+}

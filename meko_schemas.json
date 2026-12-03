@@ -1,0 +1,838 @@
+{
+  "knowledgebase_search": {
+    "description": "Hybrid search across the knowledgebase.\n\nInvoke when the user asks to **search**, **find**, or **look up**\ninformation in their knowledgebase or uploaded documents. Combines\nsemantic vector similarity with keyword full-text search over the\n``datapacks.knowledge_bases`` table; each result is tagged with a\n``match_type`` of ``\"semantic\"``, ``\"keyword\"``, or ``\"hybrid\"``.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural language description of what to find."
+        },
+        "conversation_id": {
+          "type": "string",
+          "description": "Conversation id from stored chat; nests the trace."
+        },
+        "datapack_id": {
+          "type": "string",
+          "description": "UUID of the datapack to search within."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier scoping the search."
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "description": "Maximum number of results to return (default 10)."
+        },
+        "skip_conversation": {
+          "default": false,
+          "type": "boolean",
+          "description": "Deprecated, no-op. Conversation-history checking\nwas removed from this tool; this parameter is kept only so\nexisting callers (e.g. the inference gateway's \"Regenerate with\nfull search\" flow) don't break while they migrate off it."
+        }
+      },
+      "required": [
+        "query",
+        "conversation_id",
+        "datapack_id"
+      ],
+      "type": "object"
+    }
+  },
+  "context_search": {
+    "description": "One retrieval call across the conversation cache, memory, and the\nknowledgebase \u2014 queries every source ``force_source`` allows **in\nparallel** and returns each one's results in its own labeled bucket.\nNothing here suppresses another source: a conversation-cache hit no\nlonger hides a KB document that supersedes it, and a \"good enough\"\nmemory no longer skips the KB either. Any source can legitimately come\nback empty \u2014 that means nothing relevant, not a broken call.\n\nEach source's own floor:\n  - Conversation: CONVERSATION_HIT_DISTANCE gates the cache lookup\n    itself (unchanged).\n  - Memory: no absolute floor on the ``auto`` path. The public\n    ``memory_search`` tool applies the runtime ``memory_search_min_score``\n    floor because it answers from memory alone; on the ``auto`` path\n    this call keeps the full mem0 list because the KB and conversation\n    buckets sit beside it and let the caller discount a weak row. That\n    preserves hits whose BM25 or entity signal is strong and whose\n    cosine is weak, which a dense floor would veto. The cost is that\n    this bucket can be non-empty for a query with nothing relevant in\n    memory, and nothing absorbs that when the other two sources come\n    back empty. When ``force_source=\"memory\"`` skips the other two\n    sources entirely, this path reapplies the same runtime floor,\n    because memory is then the sole bucket and there is nothing to\n    discount against.\n  - Knowledge base: CONTEXT_SEARCH_KB_MAX_DISTANCE, new here.\n    knowledgebase_search's own trim is relative-to-the-top-match only\n    and always keeps at least one result by design, so this adds the\n    absolute cutoff that lets a genuinely irrelevant query return zero\n    KB chunks instead of one weak one.\n\nSet ``force_source`` to query only one source instead of all three \u2014\n``\"conversation\"``, ``\"memory\"``, or ``\"knowledge_base\"`` skip the other\ntwo entirely (not just filter them from the response), for a caller\nthat already knows which source it wants. ``memory_search`` /\n``knowledgebase_search`` remain available directly too, for UUID\nlookups this tool doesn't surface.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural language description of what to find."
+        },
+        "conversation_id": {
+          "type": "string",
+          "description": "Conversation id from stored chat; nests the trace."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier scoping memory/conversation lookups."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "UUID of the datapack to search within."
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "description": "Maximum number of results to return per source (default 10)."
+        },
+        "force_source": {
+          "default": "auto",
+          "type": "string",
+          "description": "``\"auto\"`` (default, all three) or ``\"conversation\"``\n/ ``\"memory\"`` / ``\"knowledge_base\"`` \u2014 see above."
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional. What the user asked, when ``query`` is a rewrite of\nit. Recorded in the datapack's search log; it does not change\nthe search."
+        },
+        "verify": {
+          "default": false,
+          "type": "boolean",
+          "description": "Optional, default false. A replay of a saved search: it is\nrecorded in the event log marked verify, and is not counted in the\nowner's search log, daily counts or token-savings statistics, but it\ncounts against the user's search limit like any other search. It\nreturns the normal result. Only the Meko api_server's replay is\nhonoured; from any other caller the argument is ignored and the\nsearch is logged and counted like a normal one. Leave it off for a\nreal question."
+        },
+        "conversation_hit_distance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional, default unset. A cosine-distance\ncutoff from 0 to 2 that replaces ``CONVERSATION_HIT_DISTANCE`` for\nthe conversation source of this call only. Unset keeps the server's\nconfigured gate. Raising it lets weaker turns count as hits, so more\nquestions get conversation context (2.0 admits every candidate) and\nmore verbatim turns are sent. The reported token_savings use a flat\nper-hit estimate, so they do not reflect those extra tokens. Ignored when\n``force_source`` leaves the conversation source out."
+        }
+      },
+      "required": [
+        "query",
+        "conversation_id"
+      ],
+      "type": "object"
+    }
+  },
+  "memory_add": {
+    "description": "Store a fact as a long-term memory.\n\nInvoke when the caller has an explicit fact to persist: the user has\nasked to save something, the fact appears only in the assistant's\noutput or a tool result, or a prior stored memory must be overwritten\nwith a correction.\n\nMemories are stored in a pgvector collection; mem0 also links each\nmemory to the named entities it mentions (people, projects, tools) in\na companion entity-store collection, which boosts later searches that\nname those entities.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Plain text content to store as a memory."
+        },
+        "conversation_id": {
+          "type": "string",
+          "description": "UUID from ``conversation_create``. Required for\ntrace nesting."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier. Determines which isolated\nvector collection the memory is stored in. Coding agents use\n``<client>:<repo-basename>`` (e.g. ``claude_code:myrepo``);\nother clients use a stable client name (e.g.\n``claude_desktop``); omit for the cross-project\n``meko_agent`` bucket."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional. Langfuse **trace metadata only** \u2014 it is attached\nas a trace tag and is NOT persisted on the memory row, so it\ndoes not scope the write and cannot be used to retrieve it. The\nrow's filterable conversation tag comes from\n``conversation_id`` alone; to read these memories back with a\nconversation filter, pass that ``conversation_id`` as\n``memory_search(run_id=\u2026)``."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional JSON string of arbitrary metadata to attach."
+        },
+        "messages": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional JSON string of conversation history as a list\nof ``{\"role\": \"...\", \"content\": \"...\"}`` objects. When\nprovided, this is used instead of wrapping ``text`` as a\nsingle user message."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "text",
+        "conversation_id"
+      ],
+      "type": "object"
+    }
+  },
+  "memory_search": {
+    "description": "Hybrid search across stored memories.\n\nCombines semantic (vector) similarity with keyword matching and an\nentity boost: memories that mention the specific things named in the\nquery (people, projects, tools) rank higher. Returns matching\nmemories under a \"results\" key.\n\nResults below the runtime ``memory_search_min_score`` setting (mem0's\nraw, unfused cosine-similarity value \u2014 see _sufficiency_score \u2014 default\n0.2, NOT the fused hybrid score results are ranked by) are dropped as\nweak matches rather than returned. A query with no memory above that\nfloor can legitimately return an empty ``results`` list even when\n``limit`` allowed more. Only this tool applies the floor. It answers from one\nbucket, so a weak hit becomes the answer. ``context_search`` calls the\nunderlying mem0 search directly and keeps the unfiltered list, because\nits KB and conversation buckets sit beside the memory one and let the\ncaller discount a weak row.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural language description of what to find."
+        },
+        "conversation_id": {
+          "type": "string",
+          "description": "Used purely for Langfuse trace nesting (so the\nsearch call appears under the active conversation in\ntraces). Does not filter results; pass ``run_id`` to filter."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier. NOTE: memory_search is cross-agent \u2014 it\nsearches every agent's memories in the datapack regardless of this\nvalue (results are scoped by datapack + user, not by agent_id), so\nyou will see rows written by other clients. The value is used only\nfor trace attribution. For naming, coding agents use\n\"<client>:<repo-basename>\", Claude Desktop uses \"claude_desktop\"."
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer",
+          "description": "Maximum number of results to return (default 10)."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional. UUID of the datapack to search within. Defaults\nto the caller's default datapack when omitted."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional. Restricts the search to memories tagged with\nthis ``meko_conversation_id``. Omit for cross-conversation\nresults."
+        }
+      },
+      "required": [
+        "query",
+        "conversation_id"
+      ],
+      "type": "object"
+    }
+  },
+  "memory_get_all": {
+    "description": "List memories for the current datapack, one page at a time.\n\nEach call returns one page plus ``total`` and ``total_pages``. To read\nevery memory, call again with ``page`` = 2, 3, ... up to ``total_pages``.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "description": "UUID from conversation_create, for trace nesting."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier, used for trace attribution. NOTE: this\nlisting is scoped by datapack + user, not filtered by agent_id, so\nit returns memories written by any client. For naming, coding\nagents use \"<client>:<repo-basename>\", Claude Desktop uses\n\"claude_desktop\"."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional run identifier (ignored, kept for backward compatibility)."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "promoted": {
+          "default": false,
+          "type": "boolean",
+          "description": "If True, return promoted memories (GET /promoted-memories).\nIf False (default), return regular memories (GET /memories)."
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional 1-based page number. Defaults to 1."
+        },
+        "page_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional rows per page. Defaults to 20; the server caps it\nat 100, and the response's ``page_size`` shows the value used."
+        }
+      },
+      "required": [
+        "conversation_id"
+      ],
+      "type": "object"
+    }
+  },
+  "memory_promote": {
+    "description": "Promote memories into the datapack's shared knowledge base.\n\nMoves each memory out of the agent's private mem0 store into the tenant\nknowledge base + promoted collection, then evicts it\nfrom mem0 \u2014 a one-way action. Only datapack owners and maintainers may\npromote; viewers and contributors get a permission error (403 FORBIDDEN).",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "description": "UUID from conversation_create, for trace nesting."
+        },
+        "memory_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "UUIDs to promote. Obtain from the ``id`` field returned by\nmemory_search or memory_get_all \u2014 must be valid UUIDs, not an\narbitrary string."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier whose memories these are."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Target datapack. Defaults to the caller's default datapack."
+        }
+      },
+      "required": [
+        "conversation_id",
+        "memory_ids"
+      ],
+      "type": "object"
+    }
+  },
+  "conversation_create": {
+    "description": "Create a new conversation to store a chat / dialog exchange.\n\nInvoke when the user asks to **store**, **save**, or **log a\nconversation**, **chat history**, or **query and response**. Creates\na conversation container; use ``conversation_add_message`` to append\neach user-prompt / assistant-response pair.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier. Conversations are scoped per agent.\nUse a consistent ID across calls for the same agent. Coding\nagents use ``<client>:<repo-basename>`` (e.g.\n``claude_code:myrepo``); other clients use a stable client\nname (e.g. ``claude_desktop``)."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional run identifier."
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional human-readable title for the conversation."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional JSON string of arbitrary metadata to attach."
+        },
+        "session_id": {
+          "default": "",
+          "type": "string",
+          "description": "Optional session ID used as the conversation-container\ndedup key. When supplied it is HONORED so callers that derive a\nstable id (e.g. a Codex rollout basename) reconnect the same\nconversation instead of creating a duplicate. If omitted, a new\nUUID is generated. Non-hex ids are normalized deterministically\ninto a valid 32-hex Langfuse trace id (same seed -> same id), so\nthe returned conversation ``id`` may differ from the raw input\nwhile still deduplicating consistently across callers."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "UUID of the datapack whose Langfuse project stores\nthe conversation. Required whenever no server-side default\nresolves for the caller. Use ``datapack_search(query=...)`` to look up\nthe id. Calls without ``datapack_id`` and without a resolved\ndefault return ``{\"error\": \"datapack_id_required\"}`` and\npersist nothing."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "conversation_add_message": {
+    "description": "Add a message (user prompt + assistant response) to a conversation.\n\nCall after ``conversation_create`` to append each message. A message\nrepresents one interaction: the user's input and the assistant's\noutput, stored as a span inside the conversation's trace. The turn\nis queued for background writing and the tool returns immediately\nwith the assigned message ID.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "description": "UUID returned by ``conversation_create``."
+        },
+        "input": {
+          "type": "string",
+          "description": "The user's prompt or question."
+        },
+        "output": {
+          "type": "string",
+          "description": "The assistant's response."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier. Must match the ``agent_id`` used in\n``conversation_create``."
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional short paragraph (1\u20133 sentences) explaining\nthe *why* behind the reply. Plain text; inline markdown\nallowed."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional JSON string of arbitrary metadata to attach."
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional seed string for deterministic message ID. When\nboth a hook and the MCP server use the same seed, they\nproduce the same message ID, enabling deduplication."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "UUID of the datapack whose Langfuse project stores\nthe message. Required whenever no server-side default\nresolves for the caller. Use ``datapack_search(query=...)`` to look up\nthe id. Calls without ``datapack_id`` and without a resolved\ndefault return ``{\"error\": \"datapack_id_required\"}`` and\npersist nothing."
+        },
+        "plan": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Optional list of 2\u20134 imperative, single-sentence actions\ntaken for this turn. Pass a list of strings; do not\npre-number entries."
+        }
+      },
+      "required": [
+        "conversation_id",
+        "input",
+        "output"
+      ],
+      "type": "object"
+    }
+  },
+  "conversation_list": {
+    "description": "List stored conversations for a datapack, ordered by most recently updated.\n\nUse this when the user asks to **list**, **show**, or **browse** the\nstored conversations or chat history for a datapack.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier (used for trace attribution only)."
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer",
+          "description": "Max number of conversations to return (default 20)."
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "description": "Number of conversations to skip for pagination (default 0)."
+        },
+        "conversation_id": {
+          "default": "",
+          "type": "string",
+          "description": "Optional. Pass the active conversation_id to nest\nthe list-call's trace under it, or omit \u2014 listing does not\ndepend on a specific conversation. When omitted, the call gets\nits own ephemeral trace session so it still appears in Langfuse\nbut is not falsely attributed to an unrelated conversation."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "UUID of the datapack whose conversations to list. If\nomitted, the caller's default datapack is used. Use\n``datapack_search(query=...)`` to look up the id."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "datapack_list": {
+    "description": "List the Meko datapacks visible to the current user.\n\nUse this when the user asks to **list**, **show**, or **view all**\ndatapacks, workspaces, or environments. To find one datapack's id by\nname, call ``datapack_search(query=...)`` instead: it is paged and works\nfor accounts of any size.\n\nWith no ``query`` and no ``limit`` this returns every datapack, up to\n``DATAPACK_LIST_MAX_UNFILTERED`` (default 1000). Above that it returns\n``{\"error\": \"too_many_datapacks\"}``; use ``datapack_search`` then.\n\nWith ``query`` and no ``limit`` this returns every match, up to 100.\nWhen more than 100 datapacks match, it returns ``too_many_datapacks``.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "default": "",
+          "type": "string",
+          "description": "Langfuse conversation id from stored chat; nests the trace."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional UUID of a datapack for Langfuse project routing."
+        },
+        "query": {
+          "default": "",
+          "type": "string",
+          "description": "Optional case-insensitive substring of the datapack name."
+        },
+        "limit": {
+          "default": 0,
+          "type": "integer",
+          "description": "Optional maximum number of rows, capped at 100. With ``limit``\nthe result is the first ``limit`` matches and does not say\nwhether more exist; ``datapack_search`` returns ``has_more``."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "datapack_describe": {
+    "description": "Describe a Meko datapack by id, optionally including status info.\n\nUse this when the user asks to **describe**, **get details**, or **inspect**\na specific datapack.  Set ``include_status=True`` to also retrieve agent\ncount, knowledge base count, and provisioning status.\n\nThe returned JSON exposes count fields aligned with the Meko UI's\nDatapack Constructs diagram:\n\n- ``memory_count``: total memories stored for the datapack (mem0).\n- ``collective_memory_count``: memories promoted into shared knowledge\n  (UI label: \"Collective Memories\").\n- ``learnings_count``: memories awaiting a promotion decision.\n- ``knowledge_base_file_count``: KB documents indexed or being indexed\n  (UI label: \"Knowledge Base\"). ``null`` if the datapack status endpoint\n  is unreachable, the api-server is too old to report it, or the\n  api-server couldn't count the documents.\n- ``knowledge_chunk_count``: RAG chunks across all KB documents. Not a\n  user-facing metric \u2014 surfaced for debugging RAG behavior.\n- ``shared_knowledge_count``: ``collective_memory_count +\n  knowledge_base_file_count`` (UI label: \"Shared Knowledge\"). ``null``\n  if ``knowledge_base_file_count`` is ``null``.\n\nDeprecated:\n\n- ``knowledge_count``: **deprecated** alias of\n  ``knowledge_chunk_count``. Preserved for backward compatibility so\n  existing consumers keep working; carries the same value. New callers\n  should read ``knowledge_chunk_count``. The alias is scheduled for\n  removal in a future major/breaking release; that removal will be\n  called out separately.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "datapack_id": {
+          "default": "",
+          "type": "string",
+          "description": "UUID of the datapack to describe. If omitted, the caller's\ndefault datapack is used. Use ``datapack_search(query=...)`` to look up the id."
+        },
+        "include_status": {
+          "default": false,
+          "type": "boolean",
+          "description": "Set True to also fetch agent_count, knowledge_base_count,\nand provisioning status. Default False. ``knowledge_base_count`` is\nthe number of knowledge bases (always 1), not a file count; read\n``knowledge_base_file_count`` for files."
+        },
+        "conversation_id": {
+          "default": "",
+          "type": "string",
+          "description": "Langfuse conversation id from stored chat; nests the trace."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "track_token_usage": {
+    "description": "Record a token-usage GENERATION observation under the conversation\ntrace. Lets external callers (the inference gateway, future\nservices) attribute LLM / embedding / extraction token spend so\nMeko's free-tier counters reflect real usage.\n\nEach call writes one Langfuse generation row with ``usage =\n{input, output, total}`` populated; the matching api_server query\n(``SumTokenUsageByUserAndAgent``) sums them per user.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "description": "UUID from conversation_create. Determines\nwhich trace the observation hangs off."
+        },
+        "name": {
+          "type": "string",
+          "description": "Short label for the observation \u2014 used both in the\nLangfuse UI and to disambiguate token sinks in dashboards.\nRecommended: \"LLM Response\", \"LLM Summarization\",\n\"Entity Extraction\", \"Embedding (KB query)\",\n\"Embedding (conversation)\"."
+        },
+        "input_tokens": {
+          "default": 0,
+          "type": "integer",
+          "description": "Prompt / input token count from the provider's\nusage payload."
+        },
+        "output_tokens": {
+          "default": 0,
+          "type": "integer",
+          "description": "Completion / output token count. 0 for embeddings."
+        },
+        "total_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Provider-reported total. Defaults to\ninput + output when omitted (matches OpenAI's convention)."
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional model identifier (e.g. \"gpt-4o-mini\",\n\"text-embedding-3-small\"). Shown in the Langfuse UI."
+        },
+        "message_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional message UUID returned by\n``conversation_add_message``. When provided, the\nobservation's metadata carries it so token spend can be\ncorrelated to a specific turn (per-turn rollups, etc.)."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Routes to the correct tenant's Langfuse project.\nOmit to use the default datapack for the request context."
+        }
+      },
+      "required": [
+        "conversation_id",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "artifact_put": {
+    "description": "Upload a file artifact to this datapack.\n\nUse this when an agent has generated a file (report, CSV, PDF, code output,\netc.) and wants to persist it in Meko for later retrieval or cross-agent\nsharing. To make a file's content searchable by meaning instead, use\nknowledgebase_upload_document.\n\nFiles smaller than 1 MB are stored inline in the database.\nFiles 1 MB or larger are stored in the datapack's S3 bucket.\nUploading the same bytes twice is idempotent \u2014 returns the existing artifact.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "type": "string",
+          "description": "Original filename including extension (e.g. \"report.pdf\")."
+        },
+        "content_base64": {
+          "type": "string",
+          "description": "Base64-encoded file bytes."
+        },
+        "content_type": {
+          "type": "string",
+          "description": "MIME type (e.g. \"application/pdf\", \"text/csv\")."
+        },
+        "conversation_id": {
+          "type": "string",
+          "description": "Langfuse conversation id for trace nesting."
+        },
+        "datapack_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Target datapack UUID. Defaults to the caller's default datapack."
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent identifier for trace attribution."
+        }
+      },
+      "required": [
+        "filename",
+        "content_base64",
+        "content_type",
+        "conversation_id"
+      ],
+      "type": "object"
+    }
+  },
+  "selflearning_status": {
+    "description": "Read a datapack's context quality and what to fix, as shown on its Self-learning tab.\n\nStart here. It returns how many recent searches found a strong match (``quality``), the to-do list, and a\nbreakdown of the weak searches by band, shortfall category and reason. Each to-do has:\n\n- ``id``: ``add_context``, ``clarify_prompts``, ``refresh_sources`` or ``check_source_errors`` for fixes.\n- ``shortfall``: the category or reason the to-do is about (for example ``category = coverage``).\n- ``searches`` and ``points``: how many searches it affects and the quality points fixing it would add.\n- ``examples``: up to three of the searches behind it.\n\n``open_fixes`` lists the fix to-dos with something to do. Read the searches behind one with\n``selflearning_shortfalls``. Fix with the existing ``memory_add`` or ``knowledgebase_upload_document``, then\ncheck it with ``selflearning_verify``. Only searches made through ``context_search`` are counted.\n\nNeeds the datapack's owner or maintainer role.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "datapack_id": {
+          "default": "",
+          "type": "string",
+          "description": "UUID of the datapack. If omitted, the caller's default datapack is used."
+        },
+        "last": {
+          "default": "",
+          "type": "string",
+          "description": "Window as ``Nd``, for example ``7d`` or ``30d``. Default is the Self-learning tab's own (14 days)."
+        },
+        "conversation_id": {
+          "default": "",
+          "type": "string",
+          "description": "Conversation id from conversation_create; nests the trace."
+        }
+      },
+      "type": "object"
+    }
+  }
+}
