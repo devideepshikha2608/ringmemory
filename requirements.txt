@@ -5,3 +5,6 @@ langgraph
 # Optional, for plain-English explanations (set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env):
 # anthropic
 # openai
+streamlit
+plotly
+pandas

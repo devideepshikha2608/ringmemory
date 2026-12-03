@@ -36,6 +36,15 @@ def load(name):
         return list(csv.DictReader(f))
 
 
+KEEP = ["app_id", "applicant_name", "submitted_at", "requested_amount", "credit_history_months",
+        "stated_income", "employer", "phone", "email", "device_id", "address"]
+
+
+def records(apps, decisions, labels):
+    return [{**{k: a[k] for k in KEEP}, **decisions[a["app_id"]],
+             "is_fraud": labels[a["app_id"]]["is_fraud"] == "1"} for a in apps]
+
+
 def metrics(apps, decisions, labels):
     ring = [a for a in apps if labels[a["app_id"]]["is_fraud"] == "1"]
     legit = [a for a in apps if labels[a["app_id"]]["is_fraud"] == "0"]
@@ -59,6 +68,7 @@ async def run_mode(mode, meko, weeks, labels, run_id, args):
     shift1 = Shift(meko, "branch-a", "week1", run_id, use_memory=warm, verbose=args.verbose)
     d1 = await shift1.run(weeks["week1"])
     out["week1"] = metrics(weeks["week1"], d1, labels)
+    detail = {"week1": records(weeks["week1"], d1, labels)}
 
     if warm:
         outcomes = {k: v["outcome"] for k, v in labels.items()}
@@ -68,9 +78,12 @@ async def run_mode(mode, meko, weeks, labels, run_id, args):
     shift2 = Shift(meko, "branch-b", "week2", run_id, use_memory=warm, verbose=args.verbose)
     d2 = await shift2.run(weeks["week2"])
     out["week2"] = metrics(weeks["week2"], d2, labels)
+    detail["week2"] = records(weeks["week2"], d2, labels)
+    detail["observations"] = {"branch-a": shift1.observations, "branch-b": shift2.observations}
+    detail["rules"] = {**shift1.rule_cache, **shift2.rule_cache}
 
     out["llm_tokens"] = shift1.llm_tokens + shift2.llm_tokens
-    return out
+    return out, detail
 
 
 def table(results):
@@ -100,11 +113,11 @@ async def main():
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     print(f"Run {run_id}, engine: {args.engine}")
 
-    results = {}
-    results["cold"] = await run_mode("cold", None, weeks, labels, run_id, args)
+    results, details = {}, {}
+    results["cold"], details["cold"] = await run_mode("cold", None, weeks, labels, run_id, args)
     meko = LocalMeko() if args.engine == "local" else MekoClient()
     async with meko:
-        results["warm"] = await run_mode("warm", meko, weeks, labels, run_id, args)
+        results["warm"], details["warm"] = await run_mode("warm", meko, weeks, labels, run_id, args)
         results["warm"]["meko_calls"] = meko.calls
 
     out_dir = ROOT / "results"
@@ -113,8 +126,10 @@ async def main():
     (out_dir / "results.md").write_text(md)
     (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "engine": args.engine, **results},
                                                      indent=2, default=str))
+    (out_dir / "run_detail.json").write_text(json.dumps(
+        {"run_id": run_id, "engine": args.engine, "results": results, "details": details}, default=str))
     print("\n" + table(results))
-    print(f"\nSaved results/results.md and results/results.json")
+    print(f"\nSaved results/results.md, results.json and run_detail.json (for the dashboard)")
 
 
 if __name__ == "__main__":

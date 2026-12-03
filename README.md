@@ -107,6 +107,14 @@ To run on Meko:
    ```
    The analyst step asks you to confirm the ring before anything is shared (`--yes` skips the prompt).
 
+### Dashboard
+
+```bash
+python -m streamlit run app.py
+```
+
+Shows the latest run (offline or live): the story across both weeks, every decision with its reason, private vs shared memory, a trace for each fraud review, and the Self-learning before/after. Use **Re-run offline demo** in the sidebar to generate a run without a Meko key.
+
 Optional: set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env` for plain-English review notes. The LLM only writes explanations; it never makes decisions.
 
 ## Repository
@@ -117,6 +125,7 @@ meko/          Meko MCP client (live) and an offline engine with the same tool n
 knowledge/     fraud playbook uploaded to the consortium datapack
 data/          synthetic data generator (fixed seed)
 scripts/       setup, connection test, demo runner
+app.py         Streamlit dashboard
 ```
 
 ## Honest limits

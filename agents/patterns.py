@@ -29,7 +29,7 @@ def collect_texts(obj):
         for k, v in obj.items():
             if k in TEXT_KEYS and isinstance(v, str):
                 texts.append(v)
-            else:
+            elif isinstance(v, (dict, list)):
                 texts.extend(collect_texts(v))
     elif isinstance(obj, list):
         for v in obj:
@@ -37,6 +37,20 @@ def collect_texts(obj):
     elif isinstance(obj, str):
         texts.append(obj)
     return texts
+
+
+def all_strings(obj):
+    """Every string anywhere in a response, whatever the field is called.
+    Used for pattern loading: only text containing 'CONFIRMED RING' is parsed, so
+    picking up ids or other fields is harmless, and it does not depend on how
+    Meko names the text field of promoted memories."""
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for v in obj.values() for s in all_strings(v)]
+    if isinstance(obj, list):
+        return [s for v in obj for s in all_strings(v)]
+    return []
 
 
 def parse_patterns(texts, run_id=None):
@@ -62,7 +76,7 @@ async def load_patterns(case, run_id):
     """
     texts = []
     for promoted in (True, False):
-        texts += collect_texts(await case.list_memories("consortium", promoted=promoted))
+        texts += all_strings(await case.list_memories("consortium", promoted=promoted))
         index = parse_patterns(texts, run_id)
         if index:
             return index

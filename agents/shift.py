@@ -66,6 +66,7 @@ class Shift:
         self.decisions = {}
         self.rule_cache = {}
         self.llm_tokens = 0
+        self.observations = []
         self.graph = self._build_graph()
 
     # ---------- graph ----------
@@ -172,7 +173,9 @@ class Shift:
             texts = [t for t in collect_texts(data.get("results", data) if isinstance(data, dict) else data)
                      if "CONFIRMED RING" not in t]
             if texts:
-                rule = " ".join(texts[0].split())[:300]
+                lines = [l for l in texts[0].splitlines()
+                         if l.strip() and not l.startswith(("Section:", "#"))]
+                rule = " ".join(" ".join(lines).split())[:300] or rule
         self.rule_cache[key] = rule
         return rule
 
@@ -236,10 +239,12 @@ class Shift:
             if len(names) < 2:
                 continue
             app_ids = ", ".join(sorted(a for a, _ in seen))
+            text = (f"OBSERVATION {self.branch} run={self.run_id}: {t} {v} appeared on {len(seen)} applications "
+                    f"under {len(names)} different names ({app_ids}). Not confirmed.")
+            self.observations.append(text)
             await self.case.remember(
                 self.branch,
-                f"OBSERVATION {self.branch} run={self.run_id}: {t} {v} appeared on {len(seen)} applications "
-                f"under {len(names)} different names ({app_ids}). Not confirmed.",
+                text,
                 metadata={"type": "observation", "identifier_type": t, "run_id": self.run_id},
             )
             written += 1

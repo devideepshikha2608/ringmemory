@@ -131,4 +131,6 @@ async def analyst_review(meko, apps, decisions, outcomes, run_id, ring_id="RING-
         metadata={"ring_id": ring_id, "run_id": run_id, "memory_ids": memory_ids},
     )
     print(f"  Wrote {ring_id} to ringmemory-consortium and promoted it (memory ids: {memory_ids})")
-    return {"ring_id": ring_id, "identifiers": ring_ids, "apps": sorted(ring_apps), "lost": lost}
+    return {"ring_id": ring_id, "identifiers": ring_ids, "apps": sorted(ring_apps), "lost": lost,
+            "evidence": evidence, "note": note, "pattern_text": text, "memory_ids": memory_ids,
+            "observations_read": len(observations), "clusters": merged}
